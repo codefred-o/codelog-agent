@@ -1,9 +1,33 @@
 #!/usr/bin/env node
 
-import { resolve, dirname } from "node:path";
+import { resolve } from "node:path";
+import { homedir } from "node:os";
 import { findRepos } from "./scanner.js";
 import { getAuthorEmail, getCommits } from "./commits.js";
 import { formatOutput, formatDateHeading } from "./formatter.js";
+
+/**
+ * Whitelist of directory roots that the --path argument is allowed to resolve
+ * into. Every entry must be an absolute, pre-resolved path. A candidate path
+ * is accepted when it equals one of these roots or is a strict subdirectory of
+ * one of them (i.e. the resolved path starts with "<root>/").
+ */
+const ALLOWED_PATHS: string[] = [
+  homedir(),                        // e.g. /home/alice
+  resolve(process.cwd(), ".."),     // parent of the cwd (the default scan root)
+  process.cwd(),                    // the current working directory itself
+];
+
+/**
+ * Returns true when `candidate` is equal to an allowed root or is nested
+ * inside one.  Both arguments must already be absolute resolved paths.
+ */
+function isPathAllowed(candidate: string): boolean {
+  return ALLOWED_PATHS.some(
+    (allowed) =>
+      candidate === allowed || candidate.startsWith(allowed + "/")
+  );
+}
 
 function parseDateRange(period: string): { since: string; until: string; label: string } {
   const now = new Date();
@@ -46,7 +70,18 @@ function parseArgs(args: string[]): { period: string; scanPath: string } {
 
   for (let i = 0; i < args.length; i++) {
     if (args[i] === "--path" && args[i + 1]) {
-      scanPath = resolve(args[i + 1]);
+      const resolved = resolve(args[i + 1]);
+
+      if (!isPathAllowed(resolved)) {
+        console.error(
+          `Error: path "${resolved}" is not within an allowed directory.\n` +
+          `Allowed roots:\n` +
+          ALLOWED_PATHS.map((p) => `  ${p}`).join("\n")
+        );
+        process.exit(1);
+      }
+
+      scanPath = resolved;
       i++;
     } else if (!args[i].startsWith("-")) {
       period = args[i];
